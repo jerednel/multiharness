@@ -392,6 +392,13 @@ public struct ProviderPreset: Sendable, Identifiable, Equatable {
             piProvider: "anthropic",
             docsUrl: "https://console.anthropic.com/settings/keys"
         ),
+        ProviderPreset(
+            id: "xai",
+            displayName: "xAI",
+            kind: .piKnown,
+            piProvider: "xai",
+            docsUrl: "https://console.x.ai/"
+        ),
     ]
 }
 

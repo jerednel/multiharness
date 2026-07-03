@@ -333,4 +333,11 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     piProvider: "anthropic",
     docsUrl: "https://console.anthropic.com/settings/keys",
   },
+  {
+    id: "xai",
+    displayName: "xAI",
+    kind: "pi-known",
+    piProvider: "xai",
+    docsUrl: "https://console.x.ai/",
+  },
 ];
