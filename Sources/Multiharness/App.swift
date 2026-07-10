@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import MultiharnessClient
 import MultiharnessCore
 
 extension Notification.Name {
@@ -46,6 +47,10 @@ struct MultiharnessApp: App {
                     }.frame(minWidth: 480, minHeight: 320)
                 }
             }
+            // The redesign is a single dark violet language; system
+            // light mode would fight every hardcoded surface color.
+            .preferredColorScheme(.dark)
+            .background(MHTheme.windowBase)
             .task { await boot() }
         }
         // `.contentSize` would pin the window to the content's preferred
