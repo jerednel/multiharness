@@ -73,41 +73,41 @@ export type ProviderConfig =
 const DEFAULT_CONTEXT_WINDOW = 128_000;
 const DEFAULT_MAX_TOKENS = 16_000;
 
+/**
+ * Resolve a model id against pi-ai's registry, synthesizing an entry for
+ * ids the registry snapshot doesn't know. Model listings are enriched
+ * from the provider's live /models (see listModels), so the picker can
+ * legitimately offer ids newer than the installed pi-ai — without this,
+ * selecting one would fail at agent-create with "no model registered".
+ * The synthesized model borrows transport config (api kind, baseUrl,
+ * headers, limits) from a registered sibling of the same provider —
+ * uniform within a provider — and zeroes cost metadata since we can't
+ * know prices for a model the registry predates.
+ */
+function resolveKnownModel(provider: string, modelId: string): Model<any> {
+  const m = getModel(provider as any, modelId as any) as Model<any> | undefined;
+  if (m) return m;
+  const template = (getModels(provider as any) as Array<Model<any>>)[0];
+  if (!template) {
+    throw new Error(`pi-ai has no models registered for provider "${provider}"`);
+  }
+  return {
+    ...template,
+    id: modelId,
+    name: modelId,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  };
+}
+
 export function buildModel(cfg: ProviderConfig): Model<any> {
   if (cfg.kind === "anthropic-oauth") {
-    const m = getModel("anthropic" as any, cfg.modelId as any) as
-      | Model<any>
-      | undefined;
-    if (!m) {
-      throw new Error(
-        `pi-ai has no Anthropic model "${cfg.modelId}" registered`,
-      );
-    }
-    return m;
+    return resolveKnownModel("anthropic", cfg.modelId);
   }
   if (cfg.kind === "openai-codex-oauth") {
-    const m = getModel("openai-codex" as any, cfg.modelId as any) as
-      | Model<any>
-      | undefined;
-    if (!m) {
-      throw new Error(
-        `pi-ai has no openai-codex model "${cfg.modelId}" registered`,
-      );
-    }
-    return m;
+    return resolveKnownModel("openai-codex", cfg.modelId);
   }
   if (cfg.kind === "pi-known") {
-    // pi-ai's getModel returns undefined for unknown (provider, modelId)
-    // pairs; we surface that as a thrown error so callers see a clear
-    // failure rather than passing undefined into the Agent.
-    const m = getModel(cfg.provider as any, cfg.modelId as any) as
-      | Model<any>
-      | undefined;
-    if (!m) {
-      throw new Error(
-        `pi-ai has no model "${cfg.modelId}" registered for provider "${cfg.provider}"`,
-      );
-    }
+    const m = resolveKnownModel(cfg.provider, cfg.modelId);
     if (cfg.consoleMint && cfg.provider === "anthropic") {
       // Identify as Claude Code CLI so requests route through Anthropic's
       // Claude Code rate-limit tier (3M input / 600K output / 20K req per
@@ -207,49 +207,48 @@ export type DiscoveredModel = {
 };
 
 /**
- * List models available for a provider config.
+ * Live /models endpoints for pi-known providers we can enrich at list time.
  *
- * - "pi-known": pulled from pi-ai's curated registry (no network call).
- * - "openai-compatible" / "anthropic": HTTP GET `${baseUrl}/models` with the
- *   provided api key, returns whatever the server enumerates.
+ * pi-ai's registry is a static snapshot frozen when the npm package was
+ * published, so models released after that (new Anthropic/OpenAI flagships,
+ * etc.) never show up in it. When the user has an API key for one of these
+ * providers, we also query the provider's live /models and append any ids
+ * the registry doesn't know about. Registry entries keep their curated
+ * metadata (cost, context window); live-only entries carry whatever the
+ * API reports.
  */
-export async function listModels(cfg: ProviderConfig): Promise<DiscoveredModel[]> {
-  if (cfg.kind === "pi-known"
-      || cfg.kind === "anthropic-oauth"
-      || cfg.kind === "openai-codex-oauth") {
-    const provider = cfg.kind === "pi-known" ? cfg.provider
-      : cfg.kind === "anthropic-oauth" ? "anthropic"
-      : "openai-codex";
-    const models = getModels(provider as any) as Array<Model<any>>;
-    return models.map((m) => ({
-      id: m.id,
-      name: m.name,
-      contextWindow: (m as any).contextWindow,
-      source: "registry" as const,
-    }));
+const LIVE_MODEL_ENDPOINTS: Record<
+  string,
+  { baseUrl: string; auth: "anthropic" | "bearer" }
+> = {
+  anthropic: { baseUrl: "https://api.anthropic.com/v1", auth: "anthropic" },
+  openai: { baseUrl: "https://api.openai.com/v1", auth: "bearer" },
+  groq: { baseUrl: "https://api.groq.com/openai/v1", auth: "bearer" },
+  deepseek: { baseUrl: "https://api.deepseek.com/v1", auth: "bearer" },
+  mistral: { baseUrl: "https://api.mistral.ai/v1", auth: "bearer" },
+};
+
+function modelListHeaders(
+  auth: "anthropic" | "bearer",
+  apiKey: string | undefined,
+): Record<string, string> {
+  const headers: Record<string, string> = { accept: "application/json" };
+  if (!apiKey) return headers;
+  if (auth === "anthropic") {
+    headers["x-api-key"] = apiKey;
+    headers["anthropic-version"] = "2023-06-01";
+  } else {
+    headers["authorization"] = `Bearer ${apiKey}`;
   }
+  return headers;
+}
 
-  const baseUrl = cfg.kind === "anthropic"
-    ? cfg.baseUrl ?? "https://api.anthropic.com/v1"
-    : cfg.baseUrl;
-  if (!baseUrl) throw new Error("baseUrl is required");
-
-  // Both OpenAI-compatible and Anthropic expose GET /models. Auth differs:
-  // OpenAI uses `Authorization: Bearer <key>`, Anthropic uses `x-api-key: <key>`
-  // plus a required `anthropic-version` header.
+async function fetchRemoteModels(
+  baseUrl: string,
+  headers: Record<string, string>,
+): Promise<DiscoveredModel[]> {
   const url = baseUrl.replace(/\/+$/, "") + "/models";
-  const headers: Record<string, string> = { "accept": "application/json" };
-  const cfgKey = cfg.kind === "anthropic" ? cfg.apiKey : cfg.apiKey;
-  if (cfgKey) {
-    if (cfg.kind === "anthropic") {
-      headers["x-api-key"] = cfgKey;
-      headers["anthropic-version"] = "2023-06-01";
-    } else {
-      headers["authorization"] = `Bearer ${cfgKey}`;
-    }
-  }
-
-  const res = await fetch(url, { headers });
+  const res = await fetch(url, { headers, signal: AbortSignal.timeout(10_000) });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
     throw new Error(`GET ${url} failed: ${res.status} ${body.slice(0, 200)}`);
@@ -262,6 +261,80 @@ export async function listModels(cfg: ProviderConfig): Promise<DiscoveredModel[]
     contextWindow: typeof m === "object" ? m.context_window ?? m.context_length : undefined,
     source: "remote" as const,
   })).filter((m) => m.id);
+}
+
+/**
+ * List models available for a provider config.
+ *
+ * - "pi-known": pi-ai's curated registry, plus (when an api key is present
+ *   and the provider has a known /models endpoint) any live models the
+ *   registry snapshot predates. Live enrichment is best-effort: offline or
+ *   invalid-key failures fall back to registry-only silently.
+ * - "openai-compatible" / "anthropic": HTTP GET `${baseUrl}/models` with the
+ *   provided api key, returns whatever the server enumerates.
+ */
+export async function listModels(
+  cfg: ProviderConfig,
+  opts?: { anthropicOauthToken?: string },
+): Promise<DiscoveredModel[]> {
+  if (cfg.kind === "pi-known"
+      || cfg.kind === "anthropic-oauth"
+      || cfg.kind === "openai-codex-oauth") {
+    const provider = cfg.kind === "pi-known" ? cfg.provider
+      : cfg.kind === "anthropic-oauth" ? "anthropic"
+      : "openai-codex";
+    const models = getModels(provider as any) as Array<Model<any>>;
+    const registry: DiscoveredModel[] = models.map((m) => ({
+      id: m.id,
+      name: m.name,
+      contextWindow: (m as any).contextWindow,
+      source: "registry" as const,
+    }));
+
+    // Live enrichment: append models the registry snapshot predates.
+    // Best-effort only — network/auth failures never take down the
+    // registry listing the user already had.
+    let liveFetch: (() => Promise<DiscoveredModel[]>) | undefined;
+    if (cfg.kind === "pi-known" && cfg.apiKey) {
+      const live = LIVE_MODEL_ENDPOINTS[cfg.provider];
+      if (live) {
+        const headers = modelListHeaders(live.auth, cfg.apiKey);
+        liveFetch = () => fetchRemoteModels(live.baseUrl, headers);
+      }
+    } else if (cfg.kind === "anthropic-oauth" && opts?.anthropicOauthToken) {
+      // Claude Pro/Max OAuth: /v1/models accepts the access token as a
+      // bearer with the oauth beta header (same auth shape pi-ai uses
+      // for /v1/messages on this kind).
+      const headers: Record<string, string> = {
+        accept: "application/json",
+        authorization: `Bearer ${opts.anthropicOauthToken}`,
+        "anthropic-version": "2023-06-01",
+        "anthropic-beta": "oauth-2025-04-20",
+      };
+      liveFetch = () => fetchRemoteModels("https://api.anthropic.com/v1", headers);
+    }
+    if (liveFetch) {
+      try {
+        const remote = await liveFetch();
+        const seen = new Set(registry.map((m) => m.id));
+        return registry.concat(remote.filter((m) => !seen.has(m.id)));
+      } catch {
+        // fall through to registry-only
+      }
+    }
+    return registry;
+  }
+
+  const baseUrl = cfg.kind === "anthropic"
+    ? cfg.baseUrl ?? "https://api.anthropic.com/v1"
+    : cfg.baseUrl;
+  if (!baseUrl) throw new Error("baseUrl is required");
+
+  // Both OpenAI-compatible and Anthropic expose GET /models. Auth differs:
+  // OpenAI uses `Authorization: Bearer <key>`, Anthropic uses `x-api-key: <key>`
+  // plus a required `anthropic-version` header.
+  const auth = cfg.kind === "anthropic" ? "anthropic" as const : "bearer" as const;
+  return fetchRemoteModels(baseUrl, modelListHeaders(auth, cfg.apiKey));
 }
 
 /**

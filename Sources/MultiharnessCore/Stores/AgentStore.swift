@@ -273,11 +273,51 @@ public final class AgentStore {
     private var currentGroupId: String?
     private var liveGroupCounter: Int = 0
 
+    /// Streaming text deltas are coalesced here and flushed into the
+    /// observed `turns` array at most once per 50ms. Without this, every
+    /// token from the sidecar mutates `turns` directly, so SwiftUI
+    /// re-renders the whole conversation once per token (~50×/sec during
+    /// fast streaming) and `text += delta` re-copies the growing string
+    /// each time. Any non-delta event flushes eagerly first (see
+    /// handleEvent) so text always lands in the right turn relative to
+    /// tool calls and message boundaries.
+    private var pendingDeltaText = ""
+    private var deltaFlushTask: Task<Void, Never>?
+
+    private static func isTextDelta(_ event: AgentEventEnvelope) -> Bool {
+        guard event.type == "message_update",
+              let evt = event.payload["assistantMessageEvent"] as? [String: Any]
+        else { return false }
+        return evt["type"] as? String == "text_delta"
+    }
+
+    private func scheduleDeltaFlush() {
+        guard deltaFlushTask == nil else { return }
+        deltaFlushTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(50))
+            guard let self, !Task.isCancelled else { return }
+            self.deltaFlushTask = nil
+            self.flushPendingDeltaText()
+        }
+    }
+
+    private func flushPendingDeltaText() {
+        deltaFlushTask?.cancel()
+        deltaFlushTask = nil
+        guard !pendingDeltaText.isEmpty else { return }
+        if let lastIdx = turns.indices.last,
+           turns[lastIdx].role == .assistant {
+            turns[lastIdx].text += pendingDeltaText
+        }
+        pendingDeltaText = ""
+    }
+
     /// Force-clear streaming flags. Used when the underlying ControlClient
     /// disconnects mid-turn (sidecar crash, network blip). Caller is the
     /// AgentRegistryStore via its delegate path.
     public func cancelInFlight() {
         if isStreaming || assistantTurnPending {
+            flushPendingDeltaText()
             isStreaming = false
             assistantTurnPending = false
             for i in turns.indices { turns[i].streaming = false }
@@ -292,6 +332,10 @@ public final class AgentStore {
 
     public func handleEvent(_ event: AgentEventEnvelope) {
         guard event.workspaceId == workspaceId.uuidString else { return }
+        // Any event that isn't itself a text delta may append turns or
+        // close the streaming message — land buffered text first so it
+        // attaches to the turn it belongs to.
+        if !Self.isTextDelta(event) { flushPendingDeltaText() }
         switch event.type {
         case "agent_start":
             isStreaming = true
@@ -330,10 +374,8 @@ public final class AgentStore {
                     ))
                     assistantTurnPending = false
                 }
-                if let lastIdx = turns.indices.last,
-                   turns[lastIdx].role == .assistant {
-                    turns[lastIdx].text += delta
-                }
+                pendingDeltaText += delta
+                scheduleDeltaFlush()
             }
         case "message_end":
             assistantTurnPending = false

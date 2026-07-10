@@ -60,12 +60,27 @@ struct RootView: View {
         }, message: {
             Text(quickCreateError ?? "")
         })
+        // Global error surface. AppStore routes failures from a dozen
+        // async paths (Auto-QA, provider mutations, model switches…)
+        // into `lastError`; before this alert nothing displayed it, so
+        // those operations failed silently.
+        .alert("Something went wrong", isPresented: Binding(
+            get: { appStore.lastError != nil },
+            set: { if !$0 { appStore.lastError = nil } }
+        ), actions: {
+            Button("OK") { appStore.lastError = nil }
+        }, message: {
+            Text(appStore.lastError ?? "")
+        })
         .frame(minWidth: 1100, minHeight: 700)
         .onChange(of: appStore.sidebarMode) { _, new in
             reloadForMode(new)
         }
         .onChange(of: workspaceStore.selectedWorkspaceId) { _, newId in
             if let newId { workspaceStore.markViewed(newId) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .multiharnessOpenSettings)) { _ in
+            showingSettings = true
         }
     }
 

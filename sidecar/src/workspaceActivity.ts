@@ -62,9 +62,15 @@ export class WorkspaceActivityTracker {
     } catch {
       return null;
     }
-    let max = -1;
-    for (const line of text.split("\n")) {
-      if (!line) continue;
+    // The JSONL is append-only and chronological, so the newest agent_end
+    // is the last one in the file. Scan backwards with a cheap substring
+    // pre-filter and stop at the first hit — this runs synchronously on
+    // the event-loop thread and workspace logs grow to thousands of
+    // lines, so JSON.parsing every line from the top adds up.
+    const lines = text.split("\n");
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i];
+      if (!line || !line.includes('"agent_end"')) continue;
       let obj: any;
       try {
         obj = JSON.parse(line);
@@ -73,8 +79,8 @@ export class WorkspaceActivityTracker {
       }
       if (obj?.event?.type !== "agent_end") continue;
       const ts = typeof obj.ts === "number" ? obj.ts : -1;
-      if (ts > max) max = ts;
+      return ts < 0 ? null : ts;
     }
-    return max < 0 ? null : max;
+    return null;
   }
 }
