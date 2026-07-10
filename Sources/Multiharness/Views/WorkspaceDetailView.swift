@@ -194,6 +194,42 @@ private struct LifecycleBadge: View {
     }
 }
 
+/// Engages `userScrolledAway` when the user scrolls upward and releases
+/// it when they return to (near) the bottom. Uses scroll geometry, which
+/// requires macOS 15 — on macOS 14 the binding is simply never set and
+/// the conversation always follows the stream, matching prior behavior.
+private struct ScrollAwayDetector: ViewModifier {
+    @Binding var userScrolledAway: Bool
+
+    private struct EdgeState: Equatable {
+        var offsetY: CGFloat
+        var distanceFromBottom: CGFloat
+    }
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.onScrollGeometryChange(for: EdgeState.self) { geo in
+                EdgeState(
+                    offsetY: geo.contentOffset.y,
+                    distanceFromBottom: geo.contentSize.height
+                        - geo.containerSize.height
+                        - geo.contentOffset.y
+                )
+            } action: { old, new in
+                // Near the bottom (or bouncing off it) → follow. Checked
+                // first so rubber-band settle-back can't re-latch.
+                if new.distanceFromBottom < 24 {
+                    userScrolledAway = false
+                } else if new.offsetY < old.offsetY - 4 {
+                    userScrolledAway = true
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
+
 private struct ConversationView: View {
     @Bindable var store: AgentStore
     let workspaceId: UUID
@@ -242,6 +278,35 @@ private struct ConversationView: View {
             // at the most recent message when opening a workspace (or
             // after history rehydration).
             .defaultScrollAnchor(.bottom)
+            // Engage/release the scroll-away latch from real scroll
+            // geometry (macOS 15+; on 14 the latch stays disengaged and
+            // auto-follow behaves as before). An offset *decrease* means
+            // the user scrolled up — content growth during streaming
+            // moves the bottom edge without changing the offset, so this
+            // never latches on its own.
+            .modifier(ScrollAwayDetector(userScrolledAway: $userScrolledAway))
+            // Floating "jump to latest" pill while the user has scrolled
+            // up — without it, paused auto-follow is indistinguishable
+            // from a frozen agent.
+            .overlay(alignment: .bottom) {
+                if userScrolledAway {
+                    Button {
+                        userScrolledAway = false
+                        scrollToBottom(proxy: proxy)
+                    } label: {
+                        Label("Jump to latest", systemImage: "arrow.down")
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(.regularMaterial, in: Capsule())
+                            .overlay(Capsule().strokeBorder(.separator, lineWidth: 0.5))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.bottom, 10)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: userScrolledAway)
             // When a fresh ScrollView appears (workspace switch via .id()),
             // defaultScrollAnchor(.bottom) is unreliable if the content is
             // already loaded. Explicitly jump to the bottom anchor after
@@ -833,7 +898,14 @@ private struct Composer: View {
                 }
                 .disabled(sendDisabled)
                 .buttonStyle(.borderedProminent)
+                .help("Send (⏎)")
             }
+            // Discoverability: the newline shortcut exists but nothing
+            // in the UI said so.
+            Text("⏎ send · ⇧⏎ newline")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .padding(.leading, 2)
         }
         // Drain qaLaunching once the sidecar's agent_start (with kind:qa)
         // has been observed — at that point store.isStreaming + the QA

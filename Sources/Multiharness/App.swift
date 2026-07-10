@@ -2,6 +2,12 @@ import SwiftUI
 import AppKit
 import MultiharnessCore
 
+extension Notification.Name {
+    /// Posted by the ⌘, menu command; RootView listens and presents the
+    /// Settings sheet it owns.
+    static let multiharnessOpenSettings = Notification.Name("multiharness.openSettings")
+}
+
 @main
 struct MultiharnessApp: App {
     @State private var env: AppEnvironment?
@@ -51,6 +57,19 @@ struct MultiharnessApp: App {
         // the window beyond the content's ideal size.
         .windowResizability(.contentMinSize)
         .windowStyle(.hiddenTitleBar)
+        .commands {
+            // Standard macOS Settings menu item + ⌘, shortcut. The
+            // Settings UI lives in a sheet owned by RootView, so the
+            // command signals it via NotificationCenter rather than
+            // reaching into view state.
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") {
+                    NotificationCenter.default.post(
+                        name: .multiharnessOpenSettings, object: nil)
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
+        }
     }
 
     @MainActor
