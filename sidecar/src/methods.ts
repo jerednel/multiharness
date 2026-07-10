@@ -9,6 +9,7 @@ import type { Relay } from "./relay.js";
 import type { WorkspaceActivityTracker } from "./workspaceActivity.js";
 import { QaRunner } from "./qaRunner.js";
 import {
+  getAnthropicAccessToken,
   hasAnthropicCreds,
   hasOpenAICodexCreds,
   startAnthropicLogin,
@@ -239,7 +240,18 @@ export function registerMethods(
     if (!providerConfig || typeof providerConfig !== "object") {
       throw new Error("providerConfig must be an object");
     }
-    const models = await listModels(providerConfig);
+    // Claude Pro/Max OAuth: hand listModels the access token so it can
+    // enrich the registry snapshot from the live /v1/models. Resolution
+    // failures (not logged in, refresh failed) just skip enrichment.
+    let anthropicOauthToken: string | undefined;
+    if (providerConfig.kind === "anthropic-oauth") {
+      try {
+        anthropicOauthToken = await getAnthropicAccessToken(oauthStore);
+      } catch {
+        // registry-only listing
+      }
+    }
+    const models = await listModels(providerConfig, { anthropicOauthToken });
     return { models };
   });
 

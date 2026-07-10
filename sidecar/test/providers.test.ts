@@ -58,12 +58,28 @@ describe("buildModel — pi-known providers", () => {
     expect(m.id).toBe("minimax-m2.5");
   });
 
-  it("throws clearly when the (provider, modelId) is unknown", () => {
+  it("synthesizes a model for ids the registry snapshot doesn't know", () => {
+    // Model listings are enriched from the provider's live /models, so
+    // the picker can offer ids newer than the installed pi-ai registry.
+    // Those must remain constructible: transport config comes from a
+    // registered sibling, cost is zeroed (unknown pricing).
+    const m = buildModel({
+      kind: "pi-known",
+      provider: "openrouter",
+      modelId: "definitely-not-a-real-model-id-12345" as any,
+      apiKey: "sk-mock",
+    });
+    expect(m.id).toBe("definitely-not-a-real-model-id-12345");
+    expect(m.baseUrl).toBe("https://openrouter.ai/api/v1");
+    expect(m.cost).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+  });
+
+  it("still throws when the provider itself has no registry entries", () => {
     expect(() =>
       buildModel({
         kind: "pi-known",
-        provider: "openrouter",
-        modelId: "definitely-not-a-real-model-id-12345" as any,
+        provider: "not-a-provider" as any,
+        modelId: "whatever" as any,
         apiKey: "sk-mock",
       }),
     ).toThrow();
