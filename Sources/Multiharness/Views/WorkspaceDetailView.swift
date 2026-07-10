@@ -28,7 +28,14 @@ struct WorkspaceDetailView: View {
                     workspace: workspace,
                     onOpenPR: { showingOneClickPR = true }
                 )
-                .padding(.horizontal, 16).padding(.vertical, 10)
+                .padding(.horizontal, 24).padding(.top, 16).padding(.bottom, 12)
+                .background(
+                    LinearGradient(
+                        colors: [MHTheme.accent.opacity(0.04), .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
                 if case let .crashed(reason) = appStore.sidecarStatus {
                     SidecarCrashBanner(reason: reason)
                 }
@@ -50,7 +57,8 @@ struct WorkspaceDetailView: View {
                     // resets when the user switches workspaces instead
                     // of carrying over from the previous one.
                     .id(workspace.id)
-                    .padding(12)
+                    .padding(.horizontal, 24).padding(.vertical, 14)
+                    .background(MHTheme.composerStrip)
                 } else {
                     Spacer()
                     Text("Agent unavailable").foregroundStyle(.secondary)
@@ -75,6 +83,7 @@ struct WorkspaceDetailView: View {
             // unbounded max; the inspector grows with the window up to
             // a generous cap.
             .frame(minWidth: 480, idealWidth: 720, maxWidth: .infinity)
+            .background(MHTheme.windowBase)
 
             Inspector(
                 workspace: workspace,
@@ -84,6 +93,7 @@ struct WorkspaceDetailView: View {
                 branchListService: branchListService
             )
             .frame(minWidth: 320, idealWidth: 400, maxWidth: 640)
+            .background(MHTheme.panel)
         }
         .task(id: workspace.id) {
             await ensureSession()
@@ -150,13 +160,23 @@ private struct WorkspaceBanner: View {
     var onOpenPR: () -> Void = {}
     var body: some View {
         HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(workspace.name).font(.title2).bold()
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 10) {
+                    Text(workspace.name)
+                        .font(MHTheme.mono(17, .bold))
+                        .foregroundStyle(MHTheme.textTitle)
+                    LifecycleBadge(state: workspace.lifecycleState)
+                }
                 HStack(spacing: 6) {
-                    Image(systemName: "arrow.triangle.branch").font(.caption)
-                    Text(workspace.branchName).font(.callout).foregroundStyle(.secondary)
-                    Text("·").foregroundStyle(.secondary)
-                    Text("from \(workspace.baseBranch)").font(.callout).foregroundStyle(.secondary)
+                    Image(systemName: "arrow.triangle.branch").font(.caption2)
+                        .foregroundStyle(MHTheme.textMuted)
+                    Text(workspace.branchName)
+                        .font(MHTheme.mono(11))
+                        .foregroundStyle(MHTheme.textMuted)
+                    Text("·").foregroundStyle(MHTheme.textFaint)
+                    Text("from \(workspace.baseBranch)")
+                        .font(MHTheme.mono(11))
+                        .foregroundStyle(MHTheme.textFaint)
                 }
             }
             Spacer()
@@ -165,12 +185,27 @@ private struct WorkspaceBanner: View {
             Button {
                 onOpenPR()
             } label: {
-                Label("Open PR", systemImage: "arrow.up.right.square")
-                    .font(.callout)
+                Label("Open PR", systemImage: "arrow.up.right")
+                    .font(MHTheme.mono(12, .semibold))
+                    .foregroundStyle(MHTheme.accentButtonText)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(
+                        LinearGradient(
+                            colors: [MHTheme.accent.opacity(0.22), MHTheme.accent.opacity(0.1)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        in: RoundedRectangle(cornerRadius: 8)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(MHTheme.accent.opacity(0.5), lineWidth: 1)
+                    )
+                    .shadow(color: MHTheme.accent.opacity(0.3), radius: 9)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.plain)
             .help("Commit any pending changes, push, and open a GitHub PR against \(workspace.baseBranch)")
-            LifecycleBadge(state: workspace.lifecycleState)
         }
     }
 }
@@ -178,18 +213,27 @@ private struct WorkspaceBanner: View {
 private struct LifecycleBadge: View {
     let state: LifecycleState
     var body: some View {
-        Text(state.label).font(.caption).bold()
-            .foregroundStyle(.white)
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(color, in: Capsule())
+        HStack(spacing: 6) {
+            if state == .inProgress {
+                MHGlowDot(color: color, active: true).scaleEffect(0.8)
+            }
+            Text(state.label.uppercased())
+                .font(MHTheme.mono(10, .semibold))
+                .tracking(0.8)
+        }
+        .foregroundStyle(color)
+        .padding(.horizontal, 10).padding(.vertical, 3)
+        .background(color.opacity(0.1), in: Capsule())
+        .overlay(Capsule().strokeBorder(color.opacity(0.3), lineWidth: 1))
+        .shadow(color: state == .inProgress ? color.opacity(0.25) : .clear, radius: 7)
     }
     private var color: Color {
         switch state {
-        case .inProgress: return .blue
-        case .inReview: return .orange
-        case .done: return .green
-        case .backlog: return .gray
-        case .cancelled: return .secondary
+        case .inProgress: return MHTheme.accent
+        case .inReview: return MHTheme.amber
+        case .done: return MHTheme.green
+        case .backlog: return MHTheme.textDim
+        case .cancelled: return MHTheme.textMuted
         }
     }
 }
@@ -248,7 +292,7 @@ private struct ConversationView: View {
                 // window lost focus or the user wasn't looking at the
                 // conversation pane. Eager rendering ensures every turn
                 // is painted regardless of viewport state.
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 16) {
                     ForEach(groupConversationTurns(store.turns), id: \.id) { row in
                         switch row {
                         case .single(let turn):
@@ -272,7 +316,12 @@ private struct ConversationView: View {
                         .frame(height: 1)
                         .id("scroll-bottom-anchor")
                 }
-                .padding(16)
+                // Reading column: capped width, centered on the dark base
+                // (redesign) instead of full-bleed cards.
+                .frame(maxWidth: 780)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 24)
             }
             // Anchors the initial layout to the bottom so the user lands
             // at the most recent message when opening a workspace (or
@@ -337,6 +386,7 @@ private struct ConversationView: View {
         // re-applies to the new content instead of inheriting the prior
         // workspace's scroll position.
         .id(workspaceId)
+        .background(MHTheme.windowBase)
     }
 
     /// Approximate length of the text in the last turn while it's
@@ -389,15 +439,37 @@ private struct SidecarCrashBanner: View {
 
 private struct ThinkingCard: View {
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "sparkles").foregroundStyle(.purple)
-            Text("Agent").font(.caption).bold().foregroundStyle(.secondary)
-            ProgressView().scaleEffect(0.6).frame(width: 14, height: 14)
-            Spacer()
+        HStack(spacing: 10) {
+            AgentGlyph()
+            Text("AGENT")
+                .font(MHTheme.mono(11, .medium))
+                .tracking(1.2)
+                .foregroundStyle(MHTheme.textMuted)
+            MHGlowDot(color: MHTheme.accent, active: true)
+            Rectangle()
+                .fill(Color.white.opacity(0.05))
+                .frame(height: 1)
         }
-        .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.purple.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// The 22×22 violet-gradient glyph box that anchors agent sections in
+/// the transcript.
+private struct AgentGlyph: View {
+    var body: some View {
+        Image(systemName: "sparkles")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(MHTheme.windowBase)
+            .frame(width: 22, height: 22)
+            .background(
+                LinearGradient(
+                    colors: [MHTheme.accent, MHTheme.accentDeep],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                in: RoundedRectangle(cornerRadius: 6)
+            )
     }
 }
 
@@ -549,51 +621,63 @@ private struct TurnCard: View {
             Button {
                 withAnimation(Motion.disclosure.adaptive(reduceMotion)) { expanded.toggle() }
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 7) {
                     Image(systemName: "chevron.right")
-                        .font(.caption2).foregroundStyle(.secondary).frame(width: 10)
+                        .font(.caption2).foregroundStyle(MHTheme.textDim).frame(width: 10)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
-                    Image(systemName: "wrench.and.screwdriver").foregroundStyle(.orange).font(.caption)
-                    Text(turn.toolStepLabel).font(.caption).bold()
+                    MHStatusBadge("⌘", color: MHTheme.amber)
+                    Text(turn.toolStepLabel)
+                        .font(MHTheme.mono(11, .semibold))
+                        .foregroundStyle(MHTheme.textSecondary)
                     if let raw = turn.toolName,
                        turn.toolCallDescription?.isEmpty == false {
                         Text(raw)
-                            .font(.system(.caption2, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 4).padding(.vertical, 1)
-                            .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 3))
+                            .font(MHTheme.mono(10))
+                            .foregroundStyle(MHTheme.textDim)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(MHTheme.inlineCodeFill, in: RoundedRectangle(cornerRadius: 4))
                     }
                     Spacer()
                     if turn.streaming {
-                        ProgressView().scaleEffect(0.5).frame(width: 10, height: 10)
+                        MHGlowDot(color: MHTheme.amber, active: true).scaleEffect(0.8)
                     }
                 }
-                .padding(.horizontal, 8).padding(.vertical, 6)
+                .padding(.horizontal, 10).padding(.vertical, 7)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.multiharness)
             if expanded {
                 Text(turn.text.isEmpty ? "(no output)" : turn.text)
-                    .font(.system(.caption, design: .monospaced))
+                    .font(MHTheme.mono(11))
+                    .foregroundStyle(MHTheme.codeText)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
+                    .padding(10)
                     .textSelection(.enabled)
                     .transition(.disclosureContent)
             }
         }
-        .background(Color.orange.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+        .background(MHTheme.codeBlock, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .strokeBorder(MHTheme.hairlineStrong, lineWidth: 1)
+        )
     }
 
     private var messageCard: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
                 roleIcon
-                Text(roleLabel).font(.caption).bold().foregroundStyle(.secondary)
+                Text(roleLabel.uppercased())
+                    .font(MHTheme.mono(11, .medium))
+                    .tracking(1.2)
+                    .foregroundStyle(MHTheme.textMuted)
                 if turn.streaming {
-                    ProgressView().scaleEffect(0.6).frame(width: 12, height: 12)
+                    MHGlowDot(color: MHTheme.accent, active: true)
                 }
-                Spacer()
+                Rectangle()
+                    .fill(Color.white.opacity(0.05))
+                    .frame(height: 1)
             }
             VStack(alignment: .leading, spacing: 8) {
                 if !turn.images.isEmpty {
@@ -610,17 +694,31 @@ private struct TurnCard: View {
                         // It throttles MarkdownUI re-parses to ~7 fps
                         // during streaming to avoid main-thread stalls,
                         // then renders the final text at full fidelity.
+                        // Agent replies render flat on the transcript
+                        // background (redesign: prose, not bubbles).
                         StreamingMarkdownText(turn.text, isStreaming: turn.streaming)
+                            .foregroundStyle(MHTheme.textBody)
                     } else {
                         Text(turn.text)
+                            .font(MHTheme.mono(13))
+                            .foregroundStyle(MHTheme.textStrong)
                             .textSelection(.enabled)
                     }
                 }
             }
-            .font(.body)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(10)
-            .background(messageBackground, in: RoundedRectangle(cornerRadius: 8))
+            .padding(turn.role == .assistant ? EdgeInsets(top: 0, leading: 32, bottom: 0, trailing: 0)
+                                             : EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
+            .background {
+                if turn.role != .assistant {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(MHTheme.inputField)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .strokeBorder(MHTheme.hairlineStrong, lineWidth: 1)
+                        )
+                }
+            }
         }
     }
 
@@ -641,21 +739,21 @@ private struct TurnCard: View {
     @ViewBuilder
     private var roleIcon: some View {
         switch turn.role {
-        case .user: Image(systemName: "person.crop.circle").foregroundStyle(.blue)
-        case .assistant: Image(systemName: "sparkles").foregroundStyle(.purple)
-        case .tool: Image(systemName: "wrench.and.screwdriver").foregroundStyle(.orange)
-        case .qaFindings: Image(systemName: "magnifyingglass").foregroundStyle(.cyan)
-        case .compaction: Image(systemName: "arrow.down.right.and.arrow.up.left").foregroundStyle(.secondary)
-        }
-    }
-
-    private var messageBackground: Color {
-        switch turn.role {
-        case .user: return Color.blue.opacity(0.08)
-        case .assistant: return Color.purple.opacity(0.06)
-        case .tool: return Color.orange.opacity(0.07)
-        case .qaFindings: return Color.cyan.opacity(0.06)
-        case .compaction: return Color.secondary.opacity(0.05)
+        case .assistant:
+            AgentGlyph()
+        case .user:
+            Image(systemName: "person.fill")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(MHTheme.textSecondary)
+                .frame(width: 22, height: 22)
+                .background(MHTheme.chipFill, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(MHTheme.hairlineStrong, lineWidth: 1)
+                )
+        case .tool: Image(systemName: "wrench.and.screwdriver").foregroundStyle(MHTheme.amber)
+        case .qaFindings: Image(systemName: "magnifyingglass").foregroundStyle(MHTheme.greenSoft)
+        case .compaction: Image(systemName: "arrow.down.right.and.arrow.up.left").foregroundStyle(MHTheme.textDim)
         }
     }
 }
@@ -760,15 +858,23 @@ private struct Composer: View {
                 Button {
                     switcherShown = true
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "bolt.horizontal.circle")
+                    HStack(spacing: 7) {
+                        MHGlowDot(color: MHTheme.green)
                         Text(modelLabel)
-                        Image(systemName: "chevron.down").font(.caption2)
+                            .font(MHTheme.mono(11))
+                            .foregroundStyle(MHTheme.textSecondary)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 8))
+                            .foregroundStyle(MHTheme.textDim)
                     }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(MHTheme.chipFill, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(MHTheme.hairline, lineWidth: 1)
+                    )
                 }
-                .buttonStyle(.multiharness)
+                .buttonStyle(.plain)
                 .disabled(store.isStreaming)
                 .popover(isPresented: $switcherShown, arrowEdge: .top) {
                     ModelSwitcher(
@@ -827,11 +933,17 @@ private struct Composer: View {
                 .buttonStyle(.multiharness)
                 .help("Attach images or text files (CSV, JSON, etc.)")
 
-                TextField("Message", text: draftBinding, axis: .vertical)
+                TextField("Message the agent…", text: draftBinding, axis: .vertical)
                     .textFieldStyle(.plain)
+                    .font(MHTheme.mono(13))
+                    .foregroundStyle(MHTheme.textStrong)
                     .lineLimit(1...8)
-                    .padding(.horizontal, 8).padding(.vertical, 6)
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(.tertiary))
+                    .padding(.horizontal, 14).padding(.vertical, 11)
+                    .background(MHTheme.inputField, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .strokeBorder(MHTheme.hairlineStrong, lineWidth: 1)
+                    )
                     // Cmd-V image paste. SwiftUI's `.onPasteCommand`
                     // doesn't fire when a TextField has focus (the field
                     // editor consumes the paste action and rejects
@@ -894,18 +1006,51 @@ private struct Composer: View {
                     Task { await send() }
                 } label: {
                     Image(systemName: "paperplane.fill")
-                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(sendDisabled ? MHTheme.textDim : MHTheme.windowBase)
+                        .frame(width: 40, height: 40)
+                        .background(
+                            Group {
+                                if sendDisabled {
+                                    RoundedRectangle(cornerRadius: 10).fill(MHTheme.chipFill)
+                                } else {
+                                    RoundedRectangle(cornerRadius: 10).fill(
+                                        LinearGradient(
+                                            colors: [MHTheme.accent, MHTheme.accentDeep],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                                }
+                            }
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .strokeBorder(
+                                    sendDisabled ? MHTheme.hairline : MHTheme.accent.opacity(0.5),
+                                    lineWidth: 1
+                                )
+                        )
+                        .shadow(color: sendDisabled ? .clear : MHTheme.accent.opacity(0.3), radius: 9)
                 }
                 .disabled(sendDisabled)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.plain)
                 .help("Send (⏎)")
             }
             // Discoverability: the newline shortcut exists but nothing
             // in the UI said so.
-            Text("⏎ send · ⇧⏎ newline")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-                .padding(.leading, 2)
+            HStack(spacing: 14) {
+                HStack(spacing: 4) {
+                    Text("⏎").foregroundStyle(MHTheme.textFaint)
+                    Text("send").foregroundStyle(MHTheme.textGhost)
+                }
+                HStack(spacing: 4) {
+                    Text("⇧⏎").foregroundStyle(MHTheme.textFaint)
+                    Text("newline").foregroundStyle(MHTheme.textGhost)
+                }
+            }
+            .font(MHTheme.mono(10))
+            .padding(.leading, 2)
         }
         // Drain qaLaunching once the sidecar's agent_start (with kind:qa)
         // has been observed — at that point store.isStreaming + the QA
@@ -1117,16 +1262,21 @@ private struct Inspector: View {
         Button {
             withAnimation(Motion.standard.adaptive(reduceMotion)) { inspectorTab = value }
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: icon)
+            HStack(spacing: 5) {
+                Image(systemName: icon).font(.system(size: 10))
                 Text(label)
             }
-            .font(.callout)
-            .padding(.horizontal, 10).padding(.vertical, 4)
+            .font(MHTheme.mono(11, inspectorTab == value ? .semibold : .regular))
+            .foregroundStyle(inspectorTab == value ? MHTheme.textStrong : MHTheme.textFaint)
+            .padding(.horizontal, 12).padding(.vertical, 6)
             .background {
                 if inspectorTab == value {
-                    RoundedRectangle(cornerRadius: 5)
-                        .fill(Color.accentColor.opacity(0.18))
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(MHTheme.accent.opacity(0.1))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .strokeBorder(MHTheme.accent.opacity(0.25), lineWidth: 1)
+                        )
                         .matchedGeometryEffect(id: "inspector-pill", in: inspectorTabNamespace)
                 }
             }
@@ -1153,12 +1303,15 @@ private struct FilesTab: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Inspector").font(.headline)
+                Text("Inspector")
+                    .font(MHTheme.mono(12, .bold))
+                    .foregroundStyle(MHTheme.textStrong)
                 Spacer()
                 Button {
                     Task { await refresh() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
+                        .foregroundStyle(MHTheme.textDim)
                 }
                 .buttonStyle(.multiharnessIcon)
             }
@@ -1170,24 +1323,30 @@ private struct FilesTab: View {
             if let s = status {
                 List(selection: $selectedFile) {
                     if !s.modifiedFiles.isEmpty {
-                        Section("Uncommitted") {
+                        Section {
                             ForEach(s.modifiedFiles, id: \.self) { f in
-                                fileRow(f, systemImage: "pencil", tint: .orange)
+                                fileRow(f, badge: "M", tint: MHTheme.amber)
                             }
+                        } header: {
+                            MHSectionHeader("Uncommitted")
                         }
                     }
                     if !s.committedFiles.isEmpty {
-                        Section("Committed vs \(workspace.baseBranch)") {
+                        Section {
                             ForEach(s.committedFiles, id: \.self) { f in
-                                fileRow(f, systemImage: "checkmark.seal", tint: .green)
+                                fileRow(f, badge: "✓", tint: MHTheme.green)
                             }
+                        } header: {
+                            MHSectionHeader("Committed vs \(workspace.baseBranch)")
                         }
                     }
                     if !s.untrackedFiles.isEmpty {
-                        Section("Untracked") {
+                        Section {
                             ForEach(s.untrackedFiles, id: \.self) { f in
-                                fileRow(f, systemImage: "plus.circle", tint: .blue)
+                                fileRow(f, badge: "U", tint: MHTheme.accentBright)
                             }
+                        } header: {
+                            MHSectionHeader("Untracked")
                         }
                     }
                     if s.modifiedFiles.isEmpty
@@ -1208,10 +1367,19 @@ private struct FilesTab: View {
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else if selectedFile == nil {
-                        Text("Select a file to see its diff.")
-                            .font(.caption).foregroundStyle(.secondary)
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text("Select a file to see its diff")
+                            .font(MHTheme.mono(11))
+                            .foregroundStyle(MHTheme.textDim)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 24)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10)
+                                    .strokeBorder(
+                                        MHTheme.hairlineStrong,
+                                        style: StrokeStyle(lineWidth: 1, dash: [4, 4])
+                                    )
+                            )
+                            .padding(14)
                     } else {
                         UnifiedDiffView(diff: diffText)
                     }
@@ -1229,12 +1397,28 @@ private struct FilesTab: View {
     }
 
     @ViewBuilder
-    private func fileRow(_ path: String, systemImage: String, tint: Color) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: systemImage).foregroundStyle(tint).font(.caption)
-            Text(path).lineLimit(1).truncationMode(.middle)
+    private func fileRow(_ path: String, badge: String, tint: Color) -> some View {
+        HStack(spacing: 9) {
+            MHStatusBadge(badge, color: tint)
+            // Dim the directory prefix, keep the filename bright — makes
+            // long paths scannable at inspector width.
+            (Text(directoryPrefix(of: path)).foregroundStyle(MHTheme.textDim)
+                + Text(fileName(of: path)).foregroundStyle(MHTheme.textBody))
+                .font(MHTheme.mono(11))
+                .lineLimit(1)
+                .truncationMode(.head)
         }
         .tag(Optional(path))
+    }
+
+    private func directoryPrefix(of path: String) -> String {
+        guard let idx = path.lastIndex(of: "/") else { return "" }
+        return String(path[...idx])
+    }
+
+    private func fileName(of path: String) -> String {
+        guard let idx = path.lastIndex(of: "/") else { return path }
+        return String(path[path.index(after: idx)...])
     }
 
     private func bucket(for path: String, in status: WorktreeStatus) -> FileBucket? {

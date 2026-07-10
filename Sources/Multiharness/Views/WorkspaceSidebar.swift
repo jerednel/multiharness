@@ -1,4 +1,5 @@
 import SwiftUI
+import MultiharnessClient
 import MultiharnessCore
 
 struct WorkspaceSidebar: View {
@@ -11,7 +12,7 @@ struct WorkspaceSidebar: View {
     var body: some View {
         List(selection: $selection) {
             ForEach(workspaceStore.grouped(), id: \.0) { (state, items) in
-                Section(state.label) {
+                Section {
                     ForEach(items) { ws in
                         WorkspaceRow(
                             ws: ws,
@@ -22,10 +23,14 @@ struct WorkspaceSidebar: View {
                         .tag(ws.id as UUID?)
                         .contextMenu { workspaceContextMenu(ws) }
                     }
+                } header: {
+                    MHSectionHeader(state.label)
                 }
             }
         }
         .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .background(MHTheme.panel)
         .sheet(item: $renameTarget) { ws in
             RenameWorkspaceSheet(
                 workspaceStore: workspaceStore,
@@ -140,40 +145,69 @@ struct WorkspaceRow: View {
     /// system-painted selection background.
     var isSelected: Bool = false
 
+    /// Active/streaming rows get the violet gradient card from the
+    /// redesign; everything else stays quiet until hovered or selected.
+    private var isProminent: Bool { isSelected || isStreaming }
+
     var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            if showLifecycleDot {
+        HStack(alignment: .center, spacing: 7) {
+            if isStreaming {
+                MHGlowDot(color: MHTheme.accent, active: true)
+            } else if showLifecycleDot {
                 Circle()
                     .fill(Self.color(for: ws.lifecycleState))
                     .frame(width: 6, height: 6)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(ws.name).font(.body)
-                Text(ws.branchName).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(ws.name)
+                    .font(MHTheme.mono(12, isProminent ? .semibold : .regular))
+                    .foregroundStyle(isProminent ? MHTheme.accentActiveTitle : MHTheme.textSecondary)
+                Text(ws.branchName)
+                    .font(MHTheme.mono(10))
+                    .foregroundStyle(
+                        isProminent ? MHTheme.accentBright.opacity(0.55) : MHTheme.textDim
+                    )
+                    .lineLimit(1)
             }
             Spacer(minLength: 0)
-            if isStreaming {
-                ProgressView()
-                    .controlSize(.small)
-            } else if isUnseen {
+            if isUnseen && !isStreaming {
                 Circle()
-                    .fill(Color.blue)
+                    .fill(MHTheme.accent)
                     .frame(width: 7, height: 7)
+                    .shadow(color: MHTheme.accent.opacity(0.7), radius: 4)
                     .accessibilityLabel("Unseen response")
             }
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background {
+            if isProminent {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(
+                        LinearGradient(
+                            colors: [MHTheme.accent.opacity(0.16), MHTheme.accent.opacity(0.06)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(MHTheme.accent.opacity(0.35), lineWidth: 1)
+                    )
+                    .shadow(color: MHTheme.accent.opacity(0.18), radius: 10)
+            }
+        }
         .contentShape(Rectangle())
-        .hoverableRow(strong: true, selected: isSelected)
+        .hoverableRow(strong: true, selected: isProminent)
     }
 
     static func color(for state: LifecycleState) -> Color {
         switch state {
-        case .inProgress: return .blue
-        case .inReview: return .orange
-        case .done: return .green
-        case .backlog: return .gray
-        case .cancelled: return .red.opacity(0.6)
+        case .inProgress: return MHTheme.accent
+        case .inReview: return MHTheme.amber
+        case .done: return MHTheme.green
+        case .backlog: return MHTheme.textDim
+        case .cancelled: return MHTheme.red.opacity(0.6)
         }
     }
 }
@@ -217,6 +251,8 @@ struct AllProjectsSidebar: View {
             }
         }
         .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .background(MHTheme.panel)
         .sheet(item: $pendingReconcileProject) { proj in
             ReconcileSheet(
                 appStore: appStore,
@@ -313,8 +349,12 @@ private struct ProjectDisclosure: View {
     @ViewBuilder
     private var header: some View {
         HStack(spacing: 6) {
-            Image(systemName: "folder")
-            Text(project.name).font(.body)
+            Image(systemName: "square.grid.2x2")
+                .foregroundStyle(MHTheme.accent)
+                .font(.caption)
+            Text(project.name)
+                .font(MHTheme.mono(12, .semibold))
+                .foregroundStyle(MHTheme.textStrong)
             Spacer()
             Menu {
                 Toggle("Group by status", isOn: $groupByStatus)
@@ -362,7 +402,7 @@ private struct ProjectDisclosure: View {
                 .padding(.vertical, 2)
         } else if groupByStatus {
             ForEach(workspaceStore.grouped(projectId: project.id), id: \.0) { (state, items) in
-                Section(state.label) {
+                Section {
                     ForEach(items) { ws in
                         WorkspaceRow(
                             ws: ws,
@@ -373,6 +413,8 @@ private struct ProjectDisclosure: View {
                         .tag(ws.id as UUID?)
                         .contextMenu { workspaceContextMenu(ws) }
                     }
+                } header: {
+                    MHSectionHeader(state.label)
                 }
             }
         } else {
