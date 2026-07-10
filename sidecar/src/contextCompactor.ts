@@ -115,8 +115,21 @@ export type CompactOptions = {
   lastKnownMessages?: Message[];
 };
 
+/**
+ * Per-message token estimates memoized by object identity. Safe because
+ * messages are immutable once their turn completes, and every elision/
+ * summarization tier produces *new* message objects while returning
+ * untouched ones by reference (see applyTier1/2, spliceSummary). Without
+ * this, the Tier 2.5/3 loops re-walk every message's content blocks —
+ * including a JSON.stringify per toolCall — on each of up to 100
+ * iterations, which is O(n·chars) per iteration on large transcripts.
+ */
+const messageTokenCache = new WeakMap<object, number>();
+
 /** Estimate token cost of a single message via its serialized content. */
 export function estimateMessageTokens(message: Message): number {
+  const cached = messageTokenCache.get(message);
+  if (cached !== undefined) return cached;
   let chars = 0;
   if (message.role === "user") {
     if (typeof message.content === "string") {
@@ -144,7 +157,9 @@ export function estimateMessageTokens(message: Message): number {
     }
   }
   // +20 char overhead per message for role/structure framing.
-  return Math.ceil((chars + 20) / CHARS_PER_TOKEN);
+  const estimate = Math.ceil((chars + 20) / CHARS_PER_TOKEN);
+  messageTokenCache.set(message, estimate);
+  return estimate;
 }
 
 export function estimateTotalTokens(messages: Message[]): number {
