@@ -22,3 +22,7 @@ ios/build/
 
 # Regenerable icon intermediates (the .icns is committed; the iconset is not)
 assets/AppIcon.iconset/
+
+# Code Red Security reports — confidential, do not commit
+security-report.md
+security-report-*.md
