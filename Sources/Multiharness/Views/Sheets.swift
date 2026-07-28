@@ -499,6 +499,7 @@ private struct ProvidersTab: View {
                     }
                     Spacer()
                 }
+                GitHubCopilotSignInRow(appStore: appStore)
             }
             ScrollView {
                 VStack(spacing: 4) {
@@ -583,6 +584,107 @@ private struct ProvidersTab: View {
             apiKey: apiKey.isEmpty ? nil : apiKey
         )
         manualName = ""; manualBaseUrl = ""; apiKey = ""; selectedPresetId = ""
+    }
+}
+
+/// GitHub Copilot sign-in has a slightly bigger surface than the other
+/// OAuth kinds. Unlike Anthropic/OpenAI's PKCE-with-local-callback (both
+/// hidden device flows), Copilot's device flow surfaces a short user
+/// code that the user has to type into GitHub's `/login/device` page.
+/// We display it in a monospace pill next to a Copy button so the user
+/// can move it across without transcription errors. There's also an
+/// optional GitHub Enterprise domain field for tenants that don't use
+/// github.com.
+private struct GitHubCopilotSignInRow: View {
+    @Bindable var appStore: AppStore
+    @State private var enterpriseDomain: String = ""
+    @State private var showEnterpriseField: Bool = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button {
+                    let domain = enterpriseDomain.trimmingCharacters(in: .whitespaces)
+                    Task {
+                        await appStore.signInWithGitHubCopilot(enterpriseDomain: domain)
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if appStore.githubCopilotLoginInProgress {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "chevron.left.forwardslash.chevron.right")
+                        }
+                        Text(hasCopilotProvider
+                             ? "Re-authenticate GitHub Copilot"
+                             : "Sign in with GitHub Copilot")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.orange)
+                .disabled(appStore.githubCopilotLoginInProgress)
+
+                if let err = appStore.githubCopilotLoginError {
+                    Text(err).font(.caption).foregroundStyle(.red).lineLimit(2)
+                } else if hasCopilotProvider && !appStore.githubCopilotLoginInProgress {
+                    Text("Signed in").font(.caption).foregroundStyle(.green)
+                }
+
+                Spacer()
+
+                Button {
+                    withAnimation { showEnterpriseField.toggle() }
+                } label: {
+                    Image(systemName: showEnterpriseField
+                          ? "building.2.crop.circle.fill"
+                          : "building.2.crop.circle")
+                        .help("GitHub Enterprise domain (blank for github.com)")
+                }
+                .buttonStyle(.multiharnessIcon)
+                .disabled(appStore.githubCopilotLoginInProgress)
+            }
+
+            if showEnterpriseField {
+                HStack(spacing: 8) {
+                    Text("Enterprise domain").font(.caption).foregroundStyle(.secondary)
+                    TextField("company.ghe.com", text: $enterpriseDomain)
+                        .textFieldStyle(.roundedBorder)
+                        .disabled(appStore.githubCopilotLoginInProgress)
+                }
+            }
+
+            // Device-flow affordance: once the sidecar has fetched a user
+            // code, surface it prominently. The Copy button copies just
+            // the code so the user can paste it straight into GitHub's
+            // device page (which we've already opened in the browser).
+            if let code = appStore.githubCopilotUserCode {
+                HStack(spacing: 8) {
+                    Text("Enter this code on GitHub:")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text(code)
+                        .font(.system(.body, design: .monospaced).weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+                        .textSelection(.enabled)
+                    Button("Copy") {
+                        let pb = NSPasteboard.general
+                        pb.clearContents()
+                        pb.setString(code, forType: .string)
+                    }
+                    .buttonStyle(.borderless)
+                    if let url = appStore.githubCopilotVerificationURL,
+                       let u = URL(string: url) {
+                        Link("Open page", destination: u)
+                            .font(.caption)
+                    }
+                }
+            }
+        }
+    }
+
+    private var hasCopilotProvider: Bool {
+        appStore.providers.contains { $0.kind == .githubCopilot }
     }
 }
 

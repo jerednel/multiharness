@@ -12,9 +12,11 @@ import {
   getAnthropicAccessToken,
   hasAnthropicCreds,
   hasOpenAICodexCreds,
+  hasGitHubCopilotCreds,
   startAnthropicLogin,
   startAnthropicConsoleLogin,
   startOpenAICodexLogin,
+  startGitHubCopilotLogin,
   type OAuthStore,
 } from "./oauthStore.js";
 
@@ -305,6 +307,36 @@ export function registerMethods(
       const reason = e instanceof Error ? e.message : String(e);
       log.error("openai-codex oauth login failed", { reason });
       sink("", { type: "openai_auth_complete", ok: false, error: reason });
+      throw e;
+    }
+  });
+
+  d.register("auth.githubCopilot.status", async () => ({
+    loggedIn: await hasGitHubCopilotCreds(oauthStore),
+  }));
+
+  // GitHub Copilot login is a device-code flow: the user has to visit a
+  // URL AND type a short code shown by the sidecar. Both pieces arrive
+  // together in `github_copilot_auth_url`. Optional `enterpriseDomain`
+  // param routes through GitHub Enterprise instead of github.com — the
+  // Mac UI collects it upfront rather than round-tripping a prompt.
+  d.register("auth.githubCopilot.start", async (p) => {
+    const enterpriseDomain =
+      typeof p.enterpriseDomain === "string" ? p.enterpriseDomain : "";
+    try {
+      await startGitHubCopilotLogin(
+        oauthStore,
+        (url, userCode) => {
+          sink("", { type: "github_copilot_auth_url", url, userCode });
+        },
+        { enterpriseDomain },
+      );
+      sink("", { type: "github_copilot_auth_complete", ok: true });
+      return { ok: true };
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e);
+      log.error("github-copilot oauth login failed", { reason });
+      sink("", { type: "github_copilot_auth_complete", ok: false, error: reason });
       throw e;
     }
   });

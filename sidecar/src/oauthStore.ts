@@ -7,6 +7,11 @@ import {
   loginOpenAICodex,
   refreshOpenAICodexToken,
   openaiCodexOAuthProvider,
+  loginGitHubCopilot,
+  refreshGitHubCopilotToken,
+  githubCopilotOAuthProvider,
+  getGitHubCopilotBaseUrl,
+  normalizeDomain,
   type OAuthCredentials,
 } from "@mariozechner/pi-ai/oauth";
 import { log } from "./logger.js";
@@ -141,6 +146,104 @@ export async function getOpenAICodexAccessToken(store: OAuthStore): Promise<stri
 
 export async function hasOpenAICodexCreds(store: OAuthStore): Promise<boolean> {
   const creds = await store.load("openai-codex");
+  return Boolean(creds && creds.refresh);
+}
+
+// ── GitHub Copilot OAuth ──────────────────────────────────────────────────
+
+/**
+ * Run the GitHub Copilot OAuth device-code flow. Unlike Anthropic /
+ * ChatGPT, pi-ai's Copilot login requires two pieces of interaction:
+ *
+ * 1. On kickoff, it asks the caller for the GitHub Enterprise domain
+ *    (blank for github.com). We surface this to the caller as an
+ *    upfront argument rather than round-tripping a live prompt across
+ *    the RPC boundary — the Mac UI collects it before firing the RPC.
+ *
+ * 2. Once the device flow is running, pi-ai calls `onAuth(url,
+ *    instructions)` where the URL is the GitHub verification page
+ *    (`https://github.com/login/device` for github.com) and the
+ *    instructions carry the human-readable user code the user must
+ *    type into that page. Both need to reach the Mac UI so it can
+ *    display the code alongside opening the browser — the code isn't
+ *    embedded in the URL like Anthropic's PKCE.
+ */
+export async function startGitHubCopilotLogin(
+  store: OAuthStore,
+  onAuth: (url: string, userCode: string | undefined) => void,
+  opts: { enterpriseDomain?: string } = {},
+): Promise<OAuthCredentials> {
+  const enterprise = opts.enterpriseDomain?.trim() ?? "";
+  const creds = await loginGitHubCopilot({
+    onAuth: (url, instructions) => {
+      log.info("github-copilot oauth url", { url, instructions });
+      // Instructions look like "Enter code: XXXX-XXXX" — extract the
+      // code so the UI can render it as a copyable token instead of a
+      // sentence. Fall back to the raw string when the format changes.
+      const match = instructions?.match(/[A-Z0-9]{4}-[A-Z0-9]{4}/);
+      onAuth(url, match?.[0] ?? instructions);
+    },
+    onPrompt: async () => enterprise,
+    onProgress: (msg: string) => log.info("github-copilot oauth progress", { msg }),
+  });
+  await store.save("github-copilot", creds);
+  return creds;
+}
+
+/**
+ * Get a valid Copilot access token, refreshing if needed. Copilot
+ * access tokens are much shorter-lived than Anthropic/OpenAI's — the
+ * `expires` field is minted with a ~28-minute lifetime (pi-ai already
+ * subtracts a 5-minute slack from the response's `expires_at`), so
+ * this refreshes aggressively.
+ */
+export async function getGitHubCopilotAccessToken(
+  store: OAuthStore,
+): Promise<string> {
+  const creds = await store.load("github-copilot");
+  if (!creds || !creds.refresh) {
+    throw new Error("not logged in to GitHub Copilot OAuth");
+  }
+  const enterpriseDomain =
+    typeof (creds as { enterpriseUrl?: unknown }).enterpriseUrl === "string"
+      ? ((creds as { enterpriseUrl?: string }).enterpriseUrl as string)
+      : undefined;
+  const expiresAt = typeof creds.expires === "number" ? creds.expires : 0;
+  // pi-ai already subtracts 5 min in refreshGitHubCopilotToken; add a
+  // small extra safety margin so a burst of concurrent prompts doesn't
+  // race a token that's on the cusp.
+  const REFRESH_SLACK_MS = 30_000;
+  if (Date.now() >= expiresAt - REFRESH_SLACK_MS) {
+    log.info("refreshing github-copilot oauth token");
+    const fresh = await refreshGitHubCopilotToken(creds.refresh, enterpriseDomain);
+    await store.save("github-copilot", fresh);
+    return githubCopilotOAuthProvider.getApiKey(fresh);
+  }
+  return githubCopilotOAuthProvider.getApiKey(creds);
+}
+
+/**
+ * Resolve the current Copilot API base URL from the stored token's
+ * `proxy-ep` claim. Returns undefined when no credentials are stored —
+ * callers should treat that as "not logged in" and skip agent creation.
+ * Kept separate from the token accessor because the agent wants both
+ * values (token refreshed per request, URL frozen at session-create).
+ */
+export async function getGitHubCopilotBaseUrlFromStore(
+  store: OAuthStore,
+): Promise<string | undefined> {
+  const creds = await store.load("github-copilot");
+  if (!creds || !creds.access) return undefined;
+  const enterpriseUrl =
+    typeof (creds as { enterpriseUrl?: unknown }).enterpriseUrl === "string"
+      ? ((creds as { enterpriseUrl?: string }).enterpriseUrl as string)
+      : undefined;
+  const domain = enterpriseUrl ? normalizeDomain(enterpriseUrl) ?? undefined : undefined;
+  return getGitHubCopilotBaseUrl(creds.access, domain);
+}
+
+export async function hasGitHubCopilotCreds(store: OAuthStore): Promise<boolean> {
+  const creds = await store.load("github-copilot");
   return Boolean(creds && creds.refresh);
 }
 

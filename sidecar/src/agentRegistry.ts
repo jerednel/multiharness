@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { AgentSession, type EventSink, type RequestRename } from "./agentSession.js";
 import type { ProviderConfig } from "./providers.js";
-import type { OAuthStore } from "./oauthStore.js";
+import { getGitHubCopilotBaseUrlFromStore, type OAuthStore } from "./oauthStore.js";
 import type { BuildMode } from "./prompts.js";
 import type { NameSource } from "./agentSession.js";
 
@@ -55,6 +55,26 @@ export class AgentRegistry {
       opts.workspaceId,
       "messages.jsonl",
     );
+    // Copilot's per-tenant API host is embedded in the token's proxy-ep
+    // claim, so we can't know it until we've resolved a live token. Do
+    // it once here — pi-ai's registry ships the individual host as a
+    // placeholder, but Business/Enterprise tenants live elsewhere and
+    // requests to the wrong host 404 rather than proxying. Fatal-on-missing
+    // means "user selected a Copilot model but never signed in", which
+    // should surface as an obvious error rather than the request 404-ing
+    // out of pi-ai's transport layer later.
+    let copilotBaseUrl: string | undefined;
+    if (opts.providerConfig.kind === "github-copilot") {
+      if (!this.oauthStore) {
+        throw new Error("github-copilot requires oauthStore");
+      }
+      copilotBaseUrl = await getGitHubCopilotBaseUrlFromStore(this.oauthStore);
+      if (!copilotBaseUrl) {
+        throw new Error(
+          "not logged in to GitHub Copilot — sign in via Settings › Providers first",
+        );
+      }
+    }
     const session = new AgentSession({
       workspaceId: opts.workspaceId,
       projectId: opts.projectId,
@@ -73,6 +93,7 @@ export class AgentRegistry {
       branchName: opts.branchName,
       baseBranch: opts.baseBranch,
       qaSentinelEnabled: opts.qaSentinelEnabled,
+      copilotBaseUrl,
     });
     this.sessions.set(opts.workspaceId, session);
   }

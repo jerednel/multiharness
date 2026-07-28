@@ -25,6 +25,8 @@ import { buildModel, type ProviderConfig } from "./providers.js";
 import {
   getAnthropicAccessToken,
   getOpenAICodexAccessToken,
+  getGitHubCopilotAccessToken,
+  getGitHubCopilotBaseUrlFromStore,
   type OAuthStore,
 } from "./oauthStore.js";
 import type { Summarizer } from "./contextCompactor.js";
@@ -123,7 +125,10 @@ export function makeSummarizer(opts: SummarizerOptions): Summarizer {
   return async (slice, signal) => {
     try {
       const apiKey = await resolveApiKey(opts.providerConfig, opts.oauthStore);
-      const model = buildModel(opts.providerConfig);
+      const copilotBaseUrl = opts.providerConfig.kind === "github-copilot"
+        ? await getGitHubCopilotBaseUrlFromStore(opts.oauthStore!)
+        : undefined;
+      const model = buildModel(opts.providerConfig, { copilotBaseUrl });
 
       const timeoutSignal = AbortSignal.timeout(timeoutMs);
       const sig = signal
@@ -178,6 +183,10 @@ async function resolveApiKey(
   if (cfg.kind === "openai-codex-oauth") {
     if (!oauthStore) throw new Error("openai-codex-oauth requires oauthStore");
     return await getOpenAICodexAccessToken(oauthStore);
+  }
+  if (cfg.kind === "github-copilot") {
+    if (!oauthStore) throw new Error("github-copilot requires oauthStore");
+    return await getGitHubCopilotAccessToken(oauthStore);
   }
   return (cfg as any).apiKey;
 }

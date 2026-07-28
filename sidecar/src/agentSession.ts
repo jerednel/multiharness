@@ -13,6 +13,7 @@ import { probeOllamaContextWindow } from "./ollamaProbe.js";
 import {
   getAnthropicAccessToken,
   getOpenAICodexAccessToken,
+  getGitHubCopilotAccessToken,
   type OAuthStore,
 } from "./oauthStore.js";
 import {
@@ -75,6 +76,12 @@ export type AgentSessionOptions = {
   /// effective QA configuration (enabled + model resolvable) and sends
   /// the flag at `agent.create` time. No-op for `sessionMode === "qa"`.
   qaSentinelEnabled?: boolean;
+  /// GitHub Copilot only: per-tenant base URL derived from the current
+  /// access token's `proxy-ep` claim. The AgentRegistry resolves this
+  /// from the OAuth store before constructing the session; frozen for
+  /// the session's lifetime (proxy-ep is tenant-scoped and doesn't
+  /// change per token refresh). Ignored for every other provider kind.
+  copilotBaseUrl?: string;
 };
 
 // Type widened to `string` because we persist two synthetic events that
@@ -164,7 +171,7 @@ export class AgentSession {
       opts.nameSource === "random" && (opts.sessionMode ?? "build") === "build";
     const cfg = opts.providerConfig;
     const staticKey = apiKeyFor(cfg);
-    const model = buildModel(cfg);
+    const model = buildModel(cfg, { copilotBaseUrl: opts.copilotBaseUrl });
     // Surface a usable context-window number for the compactor. Manual
     // configs (Ollama, LM Studio, custom Anthropic proxies) carry it on
     // the provider config; pi-known models carry it on the Model. Fall
@@ -217,6 +224,12 @@ export class AgentSession {
             throw new Error("openai-codex-oauth requires oauthStore");
           }
           return await getOpenAICodexAccessToken(opts.oauthStore);
+        }
+        if (cfg.kind === "github-copilot") {
+          if (!opts.oauthStore) {
+            throw new Error("github-copilot requires oauthStore");
+          }
+          return await getGitHubCopilotAccessToken(opts.oauthStore);
         }
         return staticKey;
       },

@@ -3,6 +3,8 @@ import { buildModel, type ProviderConfig } from "./providers.js";
 import {
   getAnthropicAccessToken,
   getOpenAICodexAccessToken,
+  getGitHubCopilotAccessToken,
+  getGitHubCopilotBaseUrlFromStore,
   type OAuthStore,
 } from "./oauthStore.js";
 
@@ -27,7 +29,10 @@ export async function resolveConflictHunk(
 ): Promise<ResolveOutcome> {
   const { providerConfig, fileContext, oauthStore, signal } = args;
   const apiKey = await resolveApiKey(providerConfig, oauthStore);
-  const model = buildModel(providerConfig);
+  const copilotBaseUrl = providerConfig.kind === "github-copilot"
+    ? await getGitHubCopilotBaseUrlFromStore(oauthStore!)
+    : undefined;
+  const model = buildModel(providerConfig, { copilotBaseUrl });
   const timeoutSignal = AbortSignal.timeout(60_000);
   const effectiveSignal = signal
     ? AbortSignal.any([signal, timeoutSignal])
@@ -76,6 +81,10 @@ async function resolveApiKey(
   if (cfg.kind === "openai-codex-oauth") {
     if (!oauthStore) throw new Error("openai-codex-oauth requires oauthStore");
     return await getOpenAICodexAccessToken(oauthStore);
+  }
+  if (cfg.kind === "github-copilot") {
+    if (!oauthStore) throw new Error("github-copilot requires oauthStore");
+    return await getGitHubCopilotAccessToken(oauthStore);
   }
   return cfg.apiKey;
 }

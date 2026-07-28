@@ -29,6 +29,7 @@ describe("apiKeyFor", () => {
   it("returns undefined for OAuth providers (token resolved per-request)", () => {
     expect(apiKeyFor({ kind: "anthropic-oauth", modelId: "x" })).toBeUndefined();
     expect(apiKeyFor({ kind: "openai-codex-oauth", modelId: "x" })).toBeUndefined();
+    expect(apiKeyFor({ kind: "github-copilot", modelId: "x" })).toBeUndefined();
   });
 });
 
@@ -83,6 +84,51 @@ describe("buildModel — pi-known providers", () => {
         apiKey: "sk-mock",
       }),
     ).toThrow();
+  });
+});
+
+describe("buildModel — github-copilot", () => {
+  // Registry hit: Copilot's registry entry pins the placeholder
+  // "individual" host; production sessions override via the
+  // copilotBaseUrl option below (see AgentRegistry.create).
+  it("resolves a Copilot Claude model from the registry", () => {
+    const m = buildModel({
+      kind: "github-copilot",
+      modelId: "claude-sonnet-4.5",
+    });
+    expect(m.provider).toBe("github-copilot");
+    expect(m.id).toBe("claude-sonnet-4.5");
+    // pi-ai models the Copilot Claude proxies via anthropic-messages so
+    // the transport reaches for the Anthropic-shaped client + injects
+    // the Copilot headers.
+    expect(m.api).toBe("anthropic-messages");
+    expect(m.baseUrl).toMatch(/githubcopilot\.com$/);
+  });
+
+  // Per-tenant proxy-ep override: production `agent.create` resolves
+  // the current access token's proxy-ep claim and passes the resulting
+  // host in. Business/Enterprise tenants land on entirely different
+  // hosts, so the override must actually take effect (otherwise
+  // requests 404 against the placeholder individual host).
+  it("applies the copilotBaseUrl override at construction", () => {
+    const m = buildModel(
+      { kind: "github-copilot", modelId: "claude-sonnet-4.5" },
+      { copilotBaseUrl: "https://api.business.githubcopilot.com" },
+    );
+    expect(m.baseUrl).toBe("https://api.business.githubcopilot.com");
+  });
+
+  it("synthesizes unknown Copilot models the same way other providers do", () => {
+    // Copilot ships new models faster than pi-ai snapshots them, so an
+    // id the registry has never seen must remain constructible so the
+    // model picker can offer it (agent creation will still succeed as
+    // long as the tenant has entitlements for it).
+    const m = buildModel({
+      kind: "github-copilot",
+      modelId: "definitely-not-a-real-copilot-model-id" as any,
+    });
+    expect(m.id).toBe("definitely-not-a-real-copilot-model-id");
+    expect(m.provider).toBe("github-copilot");
   });
 });
 
@@ -144,6 +190,13 @@ describe("PROVIDER_PRESETS", () => {
     expect(ids).toContain("opencode");
     expect(ids).toContain("opencode-go");
   });
+
+  it("advertises GitHub Copilot as a no-key OAuth preset", () => {
+    const preset = PROVIDER_PRESETS.find((p) => p.id === "github-copilot");
+    expect(preset).toBeDefined();
+    expect(preset?.kind).toBe("github-copilot");
+    expect(preset?.noKeyRequired).toBe(true);
+  });
 });
 
 describe("listModels", () => {
@@ -155,6 +208,19 @@ describe("listModels", () => {
     });
     expect(models.length).toBeGreaterThan(50);
     expect(models[0]?.source).toBe("registry");
+  });
+
+  it("returns registry-backed models for github-copilot without any auth", async () => {
+    // No enrichment path — we deliberately don't call the live Copilot
+    // /models endpoint because it needs a per-request tenant token and
+    // the registry is fresh enough (26+ models). If the registry ever
+    // regresses to zero, this test catches it.
+    const models = await listModels({
+      kind: "github-copilot",
+      modelId: "claude-sonnet-4.5",
+    });
+    expect(models.length).toBeGreaterThan(5);
+    expect(models.every((m) => m.source === "registry")).toBe(true);
   });
 
   it("hits /models on an OpenAI-compatible base URL", async () => {

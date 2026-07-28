@@ -220,6 +220,16 @@ final class AgentRegistryStore: NSObject, ControlClientDelegate {
             }
             return
         }
+        if event.type == "github_copilot_auth_url" {
+            let urlString = event.payload["url"] as? String
+            let userCode = event.payload["userCode"] as? String
+            Task { @MainActor in
+                if let urlString {
+                    self.appStore?.handleGitHubCopilotAuthURL(urlString, userCode: userCode)
+                }
+            }
+            return
+        }
         Task { @MainActor in
             guard let id = UUID(uuidString: event.workspaceId) else { return }
             self.stores[id]?.handleEvent(event)
