@@ -333,8 +333,15 @@ enum MarkdownAttributedStringRenderer {
     ) {
         let fullRange = NSRange(location: 0, length: mutable.length)
         let monoFont = NSFont.monospacedSystemFont(ofSize: bodyFont.pointSize * 0.92, weight: .regular)
-        let codeBackground = NSColor.secondaryLabelColor.withAlphaComponent(0.1)
-        let inlineCodeBackground = NSColor.secondaryLabelColor.withAlphaComponent(0.15)
+        // The transcript background is near-black (#0A0A0F) with a slight
+        // violet cast. Anything sub-10% white overlay reads as "same as
+        // background" — code blocks disappear into the surrounding prose.
+        // Use a distinctly lighter fill so ``` blocks and `inline code`
+        // pop against the message body. Values roughly match
+        // `MHTheme.codeBlock` scaled up for legibility on the flat
+        // (non-bubble) assistant surface.
+        let codeBackground = NSColor.white.withAlphaComponent(0.09)
+        let inlineCodeBackground = NSColor.white.withAlphaComponent(0.11)
 
         // Set baseline font and color on the entire range first.
         mutable.addAttribute(.font, value: bodyFont, range: fullRange)

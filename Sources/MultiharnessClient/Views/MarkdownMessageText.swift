@@ -117,7 +117,12 @@ extension Theme {
 }
 
 private extension Color {
-    static let codeInlineBackground = Color.secondary.opacity(0.15)
-    static let codeBlockBackground = Color.secondary.opacity(0.10)
+    // Transcript background is near-black (#0A0A0F). Sub-10% secondary
+    // overlays render as effectively the same shade, so code blocks
+    // disappear into surrounding prose. Use a distinctly lighter white
+    // overlay so ``` blocks and `inline code` stand out against the
+    // message body.
+    static let codeInlineBackground = Color.white.opacity(0.11)
+    static let codeBlockBackground = Color.white.opacity(0.09)
     static let linkColor = Color.accentColor
 }
