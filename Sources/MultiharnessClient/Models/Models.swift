@@ -262,6 +262,10 @@ public enum ProviderKind: String, Codable, Sendable, Equatable {
     case anthropicOauth = "anthropic-oauth"
     /// OpenAI Codex OAuth (ChatGPT Plus/Pro).
     case openaiCodexOauth = "openai-codex-oauth"
+    /// GitHub Copilot OAuth (Individual / Business / Enterprise). Same
+    /// wire pattern as the other OAuth kinds; the sidecar refreshes
+    /// per-request Copilot tokens from the persisted refresh token.
+    case githubCopilot = "github-copilot"
 }
 
 public struct ProviderRecord: Codable, Identifiable, Sendable, Equatable, Hashable {
@@ -391,6 +395,14 @@ public struct ProviderPreset: Sendable, Identifiable, Equatable {
             kind: .piKnown,
             piProvider: "anthropic",
             docsUrl: "https://console.anthropic.com/settings/keys"
+        ),
+        ProviderPreset(
+            id: "github-copilot",
+            displayName: "Sign in with GitHub Copilot",
+            kind: .githubCopilot,
+            piProvider: "github-copilot",
+            docsUrl: "https://github.com/features/copilot",
+            noKeyRequired: true
         ),
     ]
 }

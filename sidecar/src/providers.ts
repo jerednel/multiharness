@@ -37,6 +37,23 @@ export type ProviderConfig =
       modelId: string;
     }
   | {
+      /**
+       * GitHub Copilot OAuth (Individual / Business / Enterprise). The
+       * sidecar resolves the current per-request Copilot token from its
+       * OAuth credential store at request time; pi-ai's transports
+       * (openai-completions / openai-responses / anthropic-messages)
+       * all recognize `model.provider === "github-copilot"` and inject
+       * the required editor headers automatically. The Copilot base URL
+       * is tenant-specific and encoded in the token's `proxy-ep` claim
+       * — we bake it into the model at session-create time from the
+       * currently-cached token so pi-ai's client construction picks it
+       * up. Base URLs are stable per tenant, so we don't refresh them
+       * per token refresh.
+       */
+      kind: "github-copilot";
+      modelId: string;
+    }
+  | {
       kind: "pi-known";
       provider: KnownProvider;
       modelId: string;
@@ -99,12 +116,36 @@ function resolveKnownModel(provider: string, modelId: string): Model<any> {
   };
 }
 
-export function buildModel(cfg: ProviderConfig): Model<any> {
+export function buildModel(
+  cfg: ProviderConfig,
+  opts?: {
+    /**
+     * Copilot only: overrides the model's `baseUrl` at construction
+     * time. Callers should pass the URL derived from the current
+     * Copilot access token (`getGitHubCopilotBaseUrl`). Ignored for
+     * every other provider kind.
+     */
+    copilotBaseUrl?: string;
+  },
+): Model<any> {
   if (cfg.kind === "anthropic-oauth") {
     return resolveKnownModel("anthropic", cfg.modelId);
   }
   if (cfg.kind === "openai-codex-oauth") {
     return resolveKnownModel("openai-codex", cfg.modelId);
+  }
+  if (cfg.kind === "github-copilot") {
+    const m = resolveKnownModel("github-copilot", cfg.modelId);
+    // Per-tenant base URL comes from the token's `proxy-ep` claim.
+    // pi-ai's registry ships `https://api.individual.githubcopilot.com`
+    // as a placeholder default, but Business/Enterprise tenants land
+    // on different hosts (`api.business.githubcopilot.com`,
+    // `api.enterprise.githubcopilot.com`, etc.). Override at
+    // construction time so pi-ai's client points at the right host.
+    if (opts?.copilotBaseUrl) {
+      return { ...m, baseUrl: opts.copilotBaseUrl };
+    }
+    return m;
   }
   if (cfg.kind === "pi-known") {
     const m = resolveKnownModel(cfg.provider, cfg.modelId);
@@ -185,7 +226,11 @@ export function buildModel(cfg: ProviderConfig): Model<any> {
 }
 
 export function apiKeyFor(cfg: ProviderConfig): string | undefined {
-  if (cfg.kind === "anthropic-oauth" || cfg.kind === "openai-codex-oauth") return undefined;
+  if (
+    cfg.kind === "anthropic-oauth"
+    || cfg.kind === "openai-codex-oauth"
+    || cfg.kind === "github-copilot"
+  ) return undefined;
   // pi-ai's streamSimpleOpenAICompletions throws "No API key for provider:
   // openai-compatible" when neither options.apiKey nor an env var is set,
   // even though endpoints like Ollama, LM Studio, vLLM, and llama.cpp
@@ -279,10 +324,12 @@ export async function listModels(
 ): Promise<DiscoveredModel[]> {
   if (cfg.kind === "pi-known"
       || cfg.kind === "anthropic-oauth"
-      || cfg.kind === "openai-codex-oauth") {
+      || cfg.kind === "openai-codex-oauth"
+      || cfg.kind === "github-copilot") {
     const provider = cfg.kind === "pi-known" ? cfg.provider
       : cfg.kind === "anthropic-oauth" ? "anthropic"
-      : "openai-codex";
+      : cfg.kind === "openai-codex-oauth" ? "openai-codex"
+      : "github-copilot";
     const models = getModels(provider as any) as Array<Model<any>>;
     const registry: DiscoveredModel[] = models.map((m) => ({
       id: m.id,
@@ -405,5 +452,13 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     kind: "pi-known",
     piProvider: "anthropic",
     docsUrl: "https://console.anthropic.com/settings/keys",
+  },
+  {
+    id: "github-copilot",
+    displayName: "Sign in with GitHub Copilot",
+    kind: "github-copilot",
+    piProvider: "github-copilot",
+    docsUrl: "https://github.com/features/copilot",
+    noKeyRequired: true,
   },
 ];

@@ -56,6 +56,21 @@ public final class AppStore {
     /// True while an Anthropic Console (API Usage Billing) login is in flight.
     public var anthropicConsoleLoginInProgress: Bool = false
     public var anthropicConsoleLoginError: String?
+    /// True while a GitHub Copilot OAuth login is in flight.
+    public var githubCopilotLoginInProgress: Bool = false
+    public var githubCopilotLoginError: String?
+    /// Copilot device-flow user code shown to the user alongside the
+    /// GitHub verification URL. Cleared when the flow completes (either
+    /// success or error). Distinct from the URL because Copilot's flow
+    /// requires the user to type this code into GitHub's page — unlike
+    /// Anthropic/OpenAI's PKCE flows where the callback happens
+    /// automatically. Non-nil ⇔ Copilot login is mid-flight AND has
+    /// reached the device-verification stage.
+    public var githubCopilotUserCode: String?
+    /// The GitHub verification URL surfaced during device flow (usually
+    /// `https://github.com/login/device`). Presented alongside the user
+    /// code so the user can visit it manually if the auto-open failed.
+    public var githubCopilotVerificationURL: String?
 
     private let env: AppEnvironment
     public var appEnv: AppEnvironment { env }
@@ -594,6 +609,11 @@ public final class AppStore {
                 "kind": "openai-codex-oauth",
                 "modelId": modelId,
             ]
+        case .githubCopilot:
+            return [
+                "kind": "github-copilot",
+                "modelId": modelId,
+            ]
         }
     }
 
@@ -660,6 +680,65 @@ public final class AppStore {
         } catch {
             openaiLoginError = String(describing: error)
         }
+    }
+
+    /// Kick off the GitHub Copilot OAuth device flow. Unlike Anthropic
+    /// Pro/Max and ChatGPT (both PKCE-with-local-callback), Copilot is
+    /// a device-code flow: the sidecar surfaces a URL + short user code
+    /// via `github_copilot_auth_url`, the user visits the URL and types
+    /// the code into GitHub's device page, and pi-ai polls GitHub until
+    /// the code is confirmed. `enterpriseDomain` is empty for github.com
+    /// or `company.ghe.com` for GitHub Enterprise Server tenants. The
+    /// call blocks until login completes (or errors) — can take minutes
+    /// while waiting for the user, so callers should not `await` on the
+    /// main actor; wrap in a `Task { … }` and let the UI observe the
+    /// `githubCopilotLoginInProgress` flag.
+    public func signInWithGitHubCopilot(enterpriseDomain: String = "") async {
+        guard let client = env.control else {
+            githubCopilotLoginError = "control client not connected"
+            return
+        }
+        githubCopilotLoginInProgress = true
+        githubCopilotLoginError = nil
+        githubCopilotUserCode = nil
+        githubCopilotVerificationURL = nil
+        defer {
+            githubCopilotLoginInProgress = false
+            githubCopilotUserCode = nil
+            githubCopilotVerificationURL = nil
+        }
+        do {
+            _ = try await client.call(
+                method: "auth.githubCopilot.start",
+                params: ["enterpriseDomain": enterpriseDomain]
+            )
+            if !providers.contains(where: { $0.kind == .githubCopilot }) {
+                addProvider(
+                    name: "GitHub Copilot",
+                    kind: .githubCopilot,
+                    piProvider: "github-copilot",
+                    baseUrl: nil,
+                    defaultModelId: nil,
+                    apiKey: nil
+                )
+            }
+        } catch {
+            githubCopilotLoginError = String(describing: error)
+        }
+    }
+
+    /// Called by the registry when a `github_copilot_auth_url` event
+    /// arrives. Stashes the user code + verification URL for the UI to
+    /// render and opens the URL in the user's browser (GitHub's device
+    /// page is designed to receive the code interactively, but we open
+    /// it too so the user doesn't have to click Copy-then-Paste from a
+    /// second surface). Distinct from `openAnthropicAuthURL` because
+    /// Anthropic's PKCE flow encodes the code in the URL and doesn't
+    /// need a separately-rendered secret.
+    public func handleGitHubCopilotAuthURL(_ url: String, userCode: String?) {
+        githubCopilotVerificationURL = url
+        githubCopilotUserCode = userCode
+        openExternalURL(url)
     }
 
     /// Kick off the Anthropic Console OAuth flow. Unlike Pro/Max, the

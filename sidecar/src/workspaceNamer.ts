@@ -3,6 +3,8 @@ import { buildModel, type ProviderConfig } from "./providers.js";
 import {
   getAnthropicAccessToken,
   getOpenAICodexAccessToken,
+  getGitHubCopilotAccessToken,
+  getGitHubCopilotBaseUrlFromStore,
   type OAuthStore,
 } from "./oauthStore.js";
 
@@ -27,7 +29,10 @@ export async function generateWorkspaceName(
 ): Promise<string | null> {
   try {
     const apiKey = await resolveApiKey(args.providerConfig, args.oauthStore);
-    const model = buildModel(args.providerConfig);
+    const copilotBaseUrl = args.providerConfig.kind === "github-copilot"
+      ? await getGitHubCopilotBaseUrlFromStore(args.oauthStore!)
+      : undefined;
+    const model = buildModel(args.providerConfig, { copilotBaseUrl });
     const timeoutSignal = AbortSignal.timeout(20_000);
     const sig = args.signal
       ? AbortSignal.any([args.signal, timeoutSignal])
@@ -79,6 +84,10 @@ async function resolveApiKey(
   if (cfg.kind === "openai-codex-oauth") {
     if (!oauthStore) throw new Error("openai-codex-oauth requires oauthStore");
     return await getOpenAICodexAccessToken(oauthStore);
+  }
+  if (cfg.kind === "github-copilot") {
+    if (!oauthStore) throw new Error("github-copilot requires oauthStore");
+    return await getGitHubCopilotAccessToken(oauthStore);
   }
   return cfg.apiKey;
 }
